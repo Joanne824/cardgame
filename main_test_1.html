@@ -669,8 +669,8 @@
     // 基礎卡牌區（預設 60 張）
     const BASE_CARD_TEMPLATES = [
       { name: "基礎劍招", count: 10, turns: 1, trigger: "物理屬性",     value: 3,      effect: "攻擊",               effectChance: "", type: "atk"  },
-      { name: "閃避",     count: 9,  turns: 1, trigger: "機率50%",      value: "80%",  effect: "減傷",               effectChance: "", type: "def"  },
-      { name: "物理防禦", count: 4,  turns: 1, trigger: "僅擋物理",     value: "80%",  effect: "減傷",               effectChance: "", type: "def"  },
+      { name: "閃避",     count: 9,  turns: 1, trigger: "機率50%",      value: "100%", effect: "減傷",               effectChance: "", type: "def"  },
+      { name: "物理防禦", count: 4,  turns: 1, trigger: "僅擋物理",     value: "100%", effect: "減傷",               effectChance: "", type: "def"  },
       { name: "回復",     count: 4,  turns: 1, trigger: "被攻擊時減半", value: 2,      effect: "治療",               effectChance: "", type: "heal" },
       { name: "淨化",     count: 4,  turns: 1, trigger: "",             value: "",     effect: "清除負面效果",       effectChance: "", type: "util" },
       { name: "破甲",     count: 2,  turns: 1, trigger: "下張牌有效",   value: "",     effect: "物理防禦/屬性盾無效", effectChance: "", type: "util" },
@@ -685,9 +685,9 @@
     // 特性【月華一】專屬卡牌區
     const TRAIT_CARDS_BY_TRAIT = {
       "月華一": [
-        { name: "夜幕降臨", count: 0, turns: 1, trigger: "白晝耗3月轉夜幕/夜幕耗1月", value: "+30%", effect: "本輪閃避率提升", effectChance: "", type: "moon" },
-        { name: "月相強化", count: 0, turns: 1, trigger: "夜幕耗3月",                  value: "20/40/120%", effect: "強化本輪月相增傷", effectChance: "", type: "moon" },
-        { name: "蝕月禁典", count: 0, turns: 1, trigger: "夜幕耗全部月",               value: "暗3+", effect: "暗屬性強化攻擊", effectChance: "", type: "moon" }
+        { name: "夜幕降臨", count: 0, turns: 1, trigger: "白晝耗3月轉夜幕/夜幕耗1月", value: "+30%",   effect: "本輪閃避率提升",                   effectChance: "", type: "moon" },
+        { name: "月相強化", count: 0, turns: 1, trigger: "夜幕耗3月",                  value: "月相進化", effect: "下行動月相進化/滿月耗2月無效敵行動", effectChance: "", type: "moon" },
+        { name: "蝕月禁典", count: 0, turns: 1, trigger: "夜幕耗全部月",               value: "暗3+",   effect: "暗屬性強化攻擊",                   effectChance: "", type: "moon" }
       ]
     };
 
@@ -850,7 +850,6 @@
       const applyForPlayer = (player, name) => {
         player.status = normalizeStatus(player.status);
         player.status.dodgeBonus = 0;
-        player.status.moonEnhanced = false;
         player.status.moonPhase = "";
         if (player.trait === "月華一") {
           const isNight = Math.random() < 0.8;
@@ -883,14 +882,65 @@
       if (status.skyState !== "夜幕" || !status.moonPhase || status.moonPhase === "白晝") {
         return { dmgBonusRate: 0, antiDodge: 0, ignoreDarkShield: false, chargeGain: 0 };
       }
-      const enh = !!status.moonEnhanced;
       if (status.moonPhase === "新月") {
-        return { dmgBonusRate: enh ? 0.2 : 0.1, antiDodge: 0.1, ignoreDarkShield: false, chargeGain: 0 };
+        return { dmgBonusRate: 0.1, antiDodge: 0.1, ignoreDarkShield: false, chargeGain: 0 };
       }
       if (status.moonPhase === "弦月") {
-        return { dmgBonusRate: enh ? 0.4 : 0.2, antiDodge: 0.2, ignoreDarkShield: false, chargeGain: 1 };
+        return { dmgBonusRate: 0.2, antiDodge: 0.2, ignoreDarkShield: false, chargeGain: 1 };
       }
-      return { dmgBonusRate: enh ? 1.2 : 0.6, antiDodge: 0.4, ignoreDarkShield: true, chargeGain: 3 };
+      return { dmgBonusRate: 0.6, antiDodge: 0.4, ignoreDarkShield: true, chargeGain: 3 };
+    }
+
+    // 處理「月相強化」帶來的下一行動月相進化與滿月額外耗 2 月無效化敵方行動
+    function applyMoonPhaseEvolution(player, name, unitIdx, logs) {
+      if (!player.status.moonEnhanced) return false;
+      player.status.moonEnhanced = false;
+
+      if (player.status.skyState !== "夜幕" || !player.status.moonPhase || player.status.moonPhase === "白晝") {
+        logs.push({
+          type: "info",
+          text: `[1.月相進化] ${name} 的「月相強化」因本行動處於【白晝】狀態，未觸發進化。`
+        });
+        return false;
+      }
+
+      if (player.status.moonPhase === "新月") {
+        player.status.moonPhase = "弦月";
+        player.status.slotMoonPhases[unitIdx] = "弦月";
+        logs.push({
+          type: "info",
+          text: `[1.月相進化] ${name} 觸發「月相強化」，本行動月相由【夜幕．新月】進化為【夜幕．弦月】！`
+        });
+        return false;
+      }
+
+      if (player.status.moonPhase === "弦月") {
+        player.status.moonPhase = "滿月";
+        player.status.slotMoonPhases[unitIdx] = "滿月";
+        logs.push({
+          type: "info",
+          text: `[1.月相進化] ${name} 觸發「月相強化」，本行動月相由【夜幕．弦月】進化為【夜幕．滿月】！`
+        });
+        return false;
+      }
+
+      if (player.status.moonPhase === "滿月") {
+        if ((player.status.moonStacks || 0) >= 2) {
+          player.status.moonStacks -= 2;
+          logs.push({
+            type: "info",
+            text: `[1.月相進化] ${name} 本行動已處於【夜幕．滿月】，額外消耗 2 層【月】（剩餘 ${player.status.moonStacks} 層），使敵人此次行動無效！`
+          });
+          return true;
+        }
+        logs.push({
+          type: "info",
+          text: `[1.月相進化] ${name} 本行動已處於【夜幕．滿月】，但【月】不足 2 層（目前 ${player.status.moonStacks || 0} 層），無法消耗，不觸發敵人行動無效。`
+        });
+        return false;
+      }
+
+      return false;
     }
 
     function resolveOneUnit(data, unitIdx) {
@@ -903,8 +953,8 @@
 
       const s1Slots = toSlots(p1.slots);
       const s2Slots = toSlots(p2.slots);
-      const c1 = s1Slots[unitIdx];
-      const c2 = s2Slots[unitIdx];
+      let c1 = s1Slots[unitIdx];
+      let c2 = s2Slots[unitIdx];
 
       const logs = toArr(data.combatLog);
       const unitNo = unitIdx + 1;
@@ -917,7 +967,8 @@
       const p2Debuff = { armorBreak: p2.status.armorBreak, root: p2.status.root };
 
       const applyActionMoon = (player, name) => {
-        if (player.trait !== "月華一") return;
+        if (player.trait !== "月華一") return false;
+        let nullifyEnemy = false;
         if (player.status.skyState === "夜幕") {
           let phase = player.status.slotMoonPhases[unitIdx];
           if (!phase || phase === "白晝") {
@@ -925,19 +976,31 @@
             player.status.slotMoonPhases[unitIdx] = phase;
           }
           player.status.moonPhase = phase;
+          nullifyEnemy = applyMoonPhaseEvolution(player, name, unitIdx, logs);
           const ms = getMoonPhaseStats(player.status);
           logs.push({
             type: "info",
-            text: `[1.特性被動] ${name}【月華一】位置 ${unitNo} 為【夜幕．${phase}】（基礎傷害+${Math.round(ms.dmgBonusRate * 100)}%、暗傷抗閃避+${Math.round(ms.antiDodge * 100)}%${ms.ignoreDarkShield ? "、滿月無視暗屬性盾" : ""}）。`
+            text: `[1.特性被動] ${name}【月華一】位置 ${unitNo} 為【夜幕．${player.status.moonPhase}】（基礎傷害+${Math.round(ms.dmgBonusRate * 100)}%、暗傷抗閃避+${Math.round(ms.antiDodge * 100)}%${ms.ignoreDarkShield ? "、滿月無視暗屬性盾" : ""}）。`
           });
         } else {
           player.status.moonPhase = "";
+          applyMoonPhaseEvolution(player, name, unitIdx, logs);
           logs.push({ type: "info", text: `[1.特性被動] ${name}【月華一】位置 ${unitNo} 為【白晝】狀態。` });
         }
+        return nullifyEnemy;
       };
 
-      applyActionMoon(p1, "P1");
-      applyActionMoon(p2, "P2");
+      const p1NullifiesP2 = applyActionMoon(p1, "P1");
+      const p2NullifiesP1 = applyActionMoon(p2, "P2");
+
+      if (p1NullifiesP2 && c2) {
+        c2 = null;
+        logs.push({ type: "info", text: `[1.行動無效] P2 本單位出牌「${c2Label}」因 P1【滿月進化】效果無效化！` });
+      }
+      if (p2NullifiesP1 && c1) {
+        c1 = null;
+        logs.push({ type: "info", text: `[1.行動無效] P1 本單位出牌「${c1Label}」因 P2【滿月進化】效果無效化！` });
+      }
 
       const fmtDebuff = (d) => {
         const list = [];
@@ -1074,8 +1137,8 @@
             const finalDodgeChance = Math.max(0, Math.min(1, round2(baseDodge - (atkInfo.antiDodge || 0))));
             const pctText = `${Math.round(finalDodgeChance * 100)}%`;
             if (Math.random() < finalDodgeChance) {
-              dmgToDef = round2(atkInfo.dmg * 0.2);
-              logs.push({ type: "info", text: `[4.防禦類] ${defName}「閃避」成功（判定率 ${pctText}）！抵擋 80% 傷害，僅受 ${dmgToDef} 點傷害。` });
+              dmgToDef = 0;
+              logs.push({ type: "info", text: `[4.防禦類] ${defName}「閃避」成功（判定率 ${pctText}）！抵擋 100% 傷害。` });
             } else {
               logs.push({ type: "info", text: `[4.防禦類] ${defName}「閃避」失敗（判定率 ${pctText}）！未能減傷，承受 ${dmgToDef} 點傷害。` });
             }
@@ -1084,8 +1147,8 @@
           if (defDebuff.armorBreak) {
             logs.push({ type: "info", text: `[4.防禦類] ${defName} 的「物理防禦」因【破甲】無效化！承受 ${dmgToDef} 點傷害。` });
           } else if (atkInfo.element === "物理") {
-            dmgToDef = round2(atkInfo.dmg * 0.2);
-            logs.push({ type: "info", text: `[4.防禦類] ${defName}「物理防禦」生效！抵擋 80% 物理傷害，僅受 ${dmgToDef} 點傷害。` });
+            dmgToDef = 0;
+            logs.push({ type: "info", text: `[4.防禦類] ${defName}「物理防禦」生效！抵擋 100% 物理傷害。` });
           } else {
             logs.push({ type: "info", text: `[4.防禦類] ${defName}「物理防禦」無法擋下【${atkInfo.element}屬性】攻擊，承受 ${dmgToDef} 點傷害。` });
           }
@@ -1193,7 +1256,7 @@
           } else if (selfPlayer.status.moonStacks >= 3) {
             selfPlayer.status.moonStacks -= 3;
             selfPlayer.status.moonEnhanced = true;
-            logs.push({ type: "info", text: `[5.特性效果] ${selfName} 發動「月相強化」，消耗 3 層【月】，本輪月相基礎攻擊增傷提升為 20%/40%/120%（剩餘【月】：${selfPlayer.status.moonStacks}）。` });
+            logs.push({ type: "info", text: `[5.特性效果] ${selfName} 發動「月相強化」，消耗 3 層【月】，使下一行動的月相獲得進化！（剩餘【月】：${selfPlayer.status.moonStacks}）。` });
           } else {
             logs.push({ type: "info", text: `[5.特性效果] ${selfName} 發動「月相強化」，但【月】不足 3 層（目前 ${selfPlayer.status.moonStacks}），施放失敗。` });
           }
@@ -1691,7 +1754,7 @@
       if (!isSetup && player.trait === "月華一" && st.skyState) {
         if (st.skyState === "夜幕") {
           const phaseStr = st.moonPhase ? `．${st.moonPhase}` : "";
-          tags.push(`<span class="tag tag-moon">黑夜（夜幕${phaseStr}）${st.moonEnhanced ? " (已強化)" : ""}</span>`);
+          tags.push(`<span class="tag tag-moon">黑夜（夜幕${phaseStr}）${st.moonEnhanced ? " (下行動月相進化)" : ""}</span>`);
         } else {
           tags.push(`<span class="tag tag-day">白晝</span>`);
         }
